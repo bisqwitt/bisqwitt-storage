@@ -1,0 +1,13 @@
+**
+!package*.json
+!Dockerfile
+!server.mjs
+!auth.mjs
+!routes.mjs
+!storage.mjs
+!storage.html
+!storage.css
+!storage.js
+!lobby.css
+!checks/
+!checks/*.test.mjs

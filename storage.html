@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080808">
+  <title>Cloud-Speicher · bisqwitt.dev</title>
+  <link rel="stylesheet" href="/lobby.css">
+  <link rel="stylesheet" href="/storage.css">
+</head>
+<body>
+<div class="shell storage-shell">
+  <header class="top"><a class="identity" href="https://bisqwitt.dev/">bisqwitt<span class="domain">.dev</span></a><div class="header-actions"><button class="quiet" id="storageLogout">Abmelden</button></div></header>
+  <main class="storage-main">
+    <a href="https://bisqwitt.dev/" class="back storage-back">← Workspace</a>
+    <div class="storage-heading">
+      <div><h1>Deine <em>Dateien.</em></h1><p>Cloud-Speicher</p></div>
+      <div class="storage-usage" id="usage" aria-live="polite"><span class="usage-caption">Belegter Speicher</span><strong id="usageSize">—</strong><span id="usageDetails" class="usage-details">Wird geladen …</span></div>
+    </div>
+    <div class="drive-toolbar">
+      <nav id="breadcrumbs" class="breadcrumbs" aria-label="Ordnerpfad"></nav>
+      <div class="drive-actions">
+        <button class="quiet action-button" id="newFolder" disabled>＋ Ordner</button>
+        <button class="upload-button action-button" id="uploadButton" disabled>↑ Hochladen</button>
+        <input type="file" multiple id="fileInput" hidden>
+      </div>
+    </div>
+    <div class="drive-filter"><label for="searchFiles" class="sr-only">Dateien filtern</label><input id="searchFiles" placeholder="In diesem Ordner suchen …" type="search" autocomplete="off" disabled><button class="quiet refresh-button" id="refreshFiles" aria-label="Aktualisieren" title="Aktualisieren">↻</button></div>
+    <section id="uploadQueue" class="upload-queue" aria-live="polite" hidden><div><strong id="uploadTitle">Upload</strong><span id="uploadDetail"></span></div><progress id="uploadProgress" max="100" value="0"></progress><button class="quiet" id="cancelUpload">Abbrechen</button></section>
+    <p id="storageMessage" class="storage-message" role="status" hidden></p>
+    <section class="drive-panel" id="dropArea" aria-label="Dateien und Ordner">
+      <div class="drive-head" aria-hidden="true"><span>Name</span><span>Grösse</span><span>Geändert</span><span>Aktionen</span></div>
+      <div id="fileList" class="file-list"></div>
+      <div class="drive-empty" id="emptyState"><span class="empty-symbol" aria-hidden="true">☁</span><strong id="emptyTitle">Dateien werden geladen …</strong><p id="emptyDescription"></p></div>
+    </section>
+    <div class="drive-footer"><span id="itemCount"></span><span id="fileLimit"></span></div>
+  </main>
+  <footer>bisqwitt.dev <span>Privater Arbeitsbereich</span></footer>
+</div>
+<dialog id="folderDialog" class="drive-dialog"><form id="folderForm"><h2>Neuer Ordner</h2><label for="folderName">Name</label><input id="folderName" required maxlength="120" placeholder="Ordnername" autocomplete="off"><p id="folderError" class="error" role="alert" hidden></p><div class="dialog-actions"><button type="button" class="quiet" id="cancelFolder">Abbrechen</button><button type="submit" class="upload-button" id="createFolder">Erstellen</button></div></form></dialog>
+<dialog id="deleteDialog" class="drive-dialog"><form id="deleteForm"><h2 id="deleteTitle">Datei löschen?</h2><p id="deleteDescription"></p><p id="deleteError" class="error" role="alert" hidden></p><div class="dialog-actions"><button class="quiet" type="button" id="cancelDelete">Abbrechen</button><button class="danger-button" id="confirmDelete" type="submit">Löschen</button></div></form></dialog>
+<dialog id="previewDialog" class="preview-dialog"><div class="preview-bar"><strong id="previewName"></strong><button class="quiet" id="closePreview">Schliessen</button></div><div class="preview-image"><img id="previewImage" alt="Dateivorschau" hidden><p id="previewMessage">Vorschau wird geladen …</p></div><a id="previewDownload" class="upload-button" href="#">↓ Download</a></dialog>
+<script type="module" src="/storage.js"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# Bisqwitt Storage
+
+Privater Cloud-Speicher für bisqwitt.dev. Diese App ist separat deploybar und verwendet die zentrale Lobby-Anmeldung (SSO mit einem eigenen Client-Secret). Sie besitzt keinen eigenen Zugangscode.
+
+## Funktionen
+
+- Ordner, Dateiliste, Suche im aktuellen Ordner, Upload mehrerer Dateien mit Fortschritt/Abbruch, Drag-and-drop.
+- Direktübertragung zwischen Browser und privatem S3-kompatiblem Bucket. Die API stellt nur kurzlebige, auf eine Datei und deren Grösse begrenzte Upload-Signaturen (5 Minuten) sowie Download-/Vorschaulinks (60 Sekunden) aus.
+- Rasterbildvorschau, Downloads, Löschen, Speichernutzung und geschätzte monatliche Bucket-Kosten.
+- Standardlimit 1 GiB pro Datei. Gesamtspeichermenge wächst dynamisch; Railway berechnet belegten Speicher (0.015 USD/GB-Monat, weitere Plattformkosten nicht enthalten).
+
+## Deployment
+
+Die vorgesehenen Origins sind https://storage.bisqwitt.dev und https://bisqwitt.dev. Für den Standalone-Betrieb einen Railway-Service aus diesem Repo erstellen, eine Replica konfigurieren und die Domain storage.bisqwitt.dev verbinden. Die Lobby muss den dedizierten SSO-Client `storage` mit Callback `https://storage.bisqwitt.dev/sso/callback` unterstützen.
+
+| Variable | Wert |
+| --- | --- |
+| BISQWITT_STORAGE_SSO_SECRET | Eigener zufälliger 64-stelliger Hex-Schlüssel; identisch im Lobby-Service, nicht im Git |
+| BISQWITT_STORAGE_ENABLED | 1 |
+| BISQWITT_STORAGE_ENDPOINT | Referenz auf ENDPOINT des privaten Buckets |
+| BISQWITT_STORAGE_BUCKET | Referenz auf BUCKET |
+| BISQWITT_STORAGE_REGION | Referenz auf REGION |
+| BISQWITT_STORAGE_ACCESS_KEY_ID | Referenz auf ACCESS_KEY_ID |
+| BISQWITT_STORAGE_SECRET_ACCESS_KEY | Referenz auf SECRET_ACCESS_KEY |
+| BISQWITT_STORAGE_MAX_MIB | 1024 (konfigurierbar bis 4096) |
+| BISQWITT_STORAGE_MANAGE_CORS | 1 (ergänzt beim ersten Upload CORS für die exakte Storage-Origin; bewahrt andere Regeln) |
+
+Keine Secrets im Git ablegen, Bucket nicht öffentlich machen. Bei Path-Style-Buckets zusätzlich BISQWITT_STORAGE_PATH_STYLE=1 setzen. Kein Volume notwendig.
+
+## Tests
+
+`npm ci`, dann `npm test`. Die Unit-Tests simulieren den privaten Bucket und die zentrale SSO-Anmeldung. Zusätzlich prüfen sie echte AWS-SDK-Signaturen offline. Mit konfigurierten Bucket-Variablen kann `node checks/storage-live.mjs` einen echten Testupload durchführen. Das Skript benutzt ausschliesslich einen zufällig benannten temporären Testordner und räumt diesen anschliessend auf.
+
+## Grenzen
+
+Ordner müssen vor Löschung leer sein; Dateien werden endgültig gelöscht. Keine integrierte Wiederherstellung/Versionierung, Backup-Synchronisierung, Malwareprüfung oder Ende-zu-Ende-Verschlüsselung. Nur Rasterbilder erhalten eine Inline-Vorschau. Für sehr sensible Dateien empfiehlt sich lokale Verschlüsselung vor Upload; wichtige Dateien separat sichern. Gleichnamige Uploads werden nicht überschrieben. Die Liste pro Ordner ist auf maximal zwölf S3-Listenseiten begrenzt.
