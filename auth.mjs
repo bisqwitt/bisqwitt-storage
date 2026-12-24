@@ -20,7 +20,7 @@ export function createStorageAuth({secret,fetchAuth=fetch,clock=Date.now}){
     if(!response.ok)fail('Zentrale Anmeldung momentan nicht erreichbar.',503);
     return data;
   }
-  async function authenticated(req){const grant=getCookie(req,grantCookie);if(!grant)return false;return (await call('/sso/session',{grant})).authenticated===true}
+  async function authenticated(req,route=null){const grant=getCookie(req,grantCookie);if(!grant)return false;return (await call('/sso/session',{grant,...(route?{visit:{route,agent:String(req.headers['user-agent']||'').slice(0,512),country:req.headers['cf-ipcountry'],region:req.headers['cf-region'],city:req.headers['cf-ipcity']}}:{})})).authenticated===true}
   function start(res){const verifier=fresh();cookie(res,stateCookie,verifier,300);redirect(res,lobbyOrigin+'/sso/authorize?client=storage&state='+digest(verifier))}
   async function callback(req,res,url){
     const verifier=getCookie(req,stateCookie),state=url.searchParams.get('state'),code=url.searchParams.get('code');

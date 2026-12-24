@@ -37,7 +37,7 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
       if(!post&&url.pathname==='/sso/callback')return await auth.callback(req,res,url);
       if(!post&&url.pathname==='/storage')return redirect(res,'/');
       if(!post&&Object.hasOwn(assets,url.pathname)){
-        if(url.pathname==='/'&&!(await auth.authenticated(req)))return auth.start(res);
+        if(url.pathname==='/'&&!(await auth.authenticated(req,'/')))return auth.start(res);
         const [file,type]=assets[url.pathname];res.setHeader('Content-Type',type+'; charset=utf-8');
         return res.end(fs.readFileSync(new URL(file,import.meta.url)));
       }
