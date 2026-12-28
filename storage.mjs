@@ -183,5 +183,39 @@ export function createStorage({settings,client=null,signUpload=createPresignedPo
     await request(new DeleteObjectCommand({...base,Key:prefix}));
     return {ok:true};
   }
-  return {bucketOrigin,maxFileBytes,list,usage,createFolder,prepareUpload,signedDownload,deleteFile,deleteFolder,close:()=>s3.destroy?.()};
+  // Separate from the file manager namespace; never expose this key via Drive.
+  const syncKey='mise-sync/v1/library.json';
+  async function readRecipeLibrary(revision){
+    try{
+      const object=await request(new GetObjectCommand({...base,Key:syncKey,...(revision?{IfNoneMatch:revision}:{})}));
+      if(!object.ETag||!object.Body)throw Error('Invalid recipe snapshot');
+      const chunks=[];let size=0;
+      for await(const chunk of object.Body){
+        size+=chunk.length;
+        if(size>32*1024*1024)fail('Recipe library too large.',413);
+        chunks.push(chunk);
+      }
+      return {revision:object.ETag,library:JSON.parse(Buffer.concat(chunks).toString('utf8'))};
+    }catch(error){
+      if(error?.$metadata?.httpStatusCode===304||error?.name==='NotModified')return null;
+      if(missing(error))return {revision:null,library:{recipes:[],customCategories:[]}};
+      throw error;
+    }
+  }
+  async function writeRecipeLibrary(library,revision){
+    const Body=Buffer.from(JSON.stringify(library));
+    if(Body.length>32*1024*1024)fail('Recipe library too large.',413);
+    try{
+      const result=await request(new PutObjectCommand({...base,Key:syncKey,Body,ContentLength:Body.length,
+        ContentType:'application/json',CacheControl:'private, no-store',
+        ...(revision?{IfMatch:revision}:{IfNoneMatch:'*'})}));
+      if(!result.ETag)throw Error('Missing recipe revision');
+      return {revision:result.ETag};
+    }catch(error){
+      if([409,412].includes(error?.$metadata?.httpStatusCode))fail('Recipe library changed. Retry sync.',409);
+      throw error;
+    }
+  }
+  return {bucketOrigin,maxFileBytes,list,usage,createFolder,prepareUpload,signedDownload,deleteFile,deleteFolder,
+    readRecipeLibrary,writeRecipeLibrary,close:()=>s3.destroy?.()};
 }

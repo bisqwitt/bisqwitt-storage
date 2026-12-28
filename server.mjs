@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import {timingSafeEqual} from 'node:crypto';
 import path from 'node:path';
 import {createStorage,storageSettings} from './storage.mjs';
 import {createStorageAuth,storageHost,storageOrigin} from './auth.mjs';
@@ -8,17 +9,33 @@ const fail=(message,status=400)=>{throw Object.assign(Error(message),{status})};
 const check=(ok,message,status)=>{if(!ok)fail(message,status)};
 const redirect=(res,to)=>{res.writeHead(303,{Location:to});res.end()};
 const assets={'/':['storage.html','text/html'],'/storage.css':['storage.css','text/css'],'/storage.js':['storage.js','text/javascript'],'/lobby.css':['lobby.css','text/css']};
-async function read(req){
+async function read(req,maxBytes=4096){
   check(req.headers['content-type']?.split(';')[0]==='application/json','JSON erwartet.',415);
   const chunks=[];let size=0;
-  for await(const chunk of req){size+=chunk.length;check(size<=4096,'Anfrage zu gross.',413);chunks.push(chunk)}
+  for await(const chunk of req){size+=chunk.length;check(size<=maxBytes,'Anfrage zu gross.',413);chunks.push(chunk)}
   try{const body=JSON.parse(Buffer.concat(chunks));if(body&&typeof body==='object'&&!Array.isArray(body))return body}catch{}
   fail('Ungültige Anfrage.');
 }
-export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.now}){
+export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.now,recipeSyncToken}){
   check(storage,'Storage not configured',503);
   const auth=createStorageAuth({secret,fetchAuth,clock});
-  let limit={count:0,until:0};
+  let limit={count:0,until:0},syncLimit={count:0,until:0};
+  const tokenPattern=/^[a-f0-9]{64}$/;
+  const revisionValid=value=>typeof value==='string'&&/^"[^"\r\n]{1,128}"$/.test(value);
+  const validLibrary=value=>{
+    if(!value||!Array.isArray(value.recipes)||!Array.isArray(value.customCategories)||value.recipes.length>10000)return false;
+    const ids=new Set();
+    for(const r of value.recipes){
+      if(!r||typeof r.id!=='string'||!(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(r.id))||
+        ids.has(r.id.toLowerCase())||typeof r.title!=='string'||typeof r.category!=='string'||
+        !Number.isSafeInteger(r.minutes)||!Number.isSafeInteger(r.servings)||
+        !Array.isArray(r.ingredients)||!r.ingredients.every(x=>typeof x==='string')||
+        !Array.isArray(r.steps)||!r.steps.every(x=>typeof x==='string')||typeof r.isFavorite!=='boolean')return false;
+      ids.add(r.id.toLowerCase());
+    }
+    return value.customCategories.every(x=>typeof x==='string');
+  };
+  if(recipeSyncToken&&!tokenPattern.test(recipeSyncToken))throw Error('MISE_SYNC_TOKEN must be 64 hex characters');
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -33,6 +50,26 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
       check(post||req.method==='GET','Methode nicht erlaubt.',405);
       const url=new URL(req.url,storageOrigin);
       check(url.origin===storageOrigin,'Ungültiger Pfad.',400);
+      if(url.pathname==='/api/mise/sync'){
+        check(recipeSyncToken,'Recipe sync disabled.',404);
+        const supplied=req.headers.authorization?.slice(7);
+        check(req.headers.authorization?.startsWith('Bearer ')&&tokenPattern.test(supplied||'')&&
+          timingSafeEqual(Buffer.from(supplied),Buffer.from(recipeSyncToken)),'Unauthorized.',401);
+        check(!req.headers.origin,'Browser requests are not allowed.',403);
+        if(syncLimit.until<=clock())syncLimit={count:0,until:clock()+60000};
+        check(++syncLimit.count<=60,'Too many sync requests.',429);
+        if(!post){
+          const revision=req.headers['if-none-match'];
+          check(revision===undefined||revisionValid(revision),'Invalid revision.');
+          const snapshot=await storage.readRecipeLibrary(revision);
+          if(snapshot===null){res.writeHead(304);return res.end()}
+          return reply(snapshot);
+        }
+        const body=await read(req,32*1024*1024);
+        check(body.revision===null||revisionValid(body.revision),'Invalid revision.');
+        check(validLibrary(body.library),'Invalid recipe library.');
+        return reply(await storage.writeRecipeLibrary(body.library,body.revision));
+      }
       if(post)check(req.headers.origin===storageOrigin,'Ungültige Herkunft.',403);
       if(!post&&url.pathname==='/sso/callback')return await auth.callback(req,res,url);
       if(!post&&url.pathname==='/storage')return redirect(res,'/');
@@ -74,6 +111,6 @@ if(process.argv[1]&&path.resolve(process.argv[1])===import.meta.filename){
   const settings=storageSettings(process.env);
   if(!settings)throw Error('Storage must be enabled and configured.');
   const storage=createStorage({settings});
-  const server=createStorageServer({secret:process.env.BISQWITT_STORAGE_SSO_SECRET,storage});
+  const server=createStorageServer({secret:process.env.BISQWITT_STORAGE_SSO_SECRET,storage,recipeSyncToken:process.env.MISE_SYNC_TOKEN});
   server.listen(Number(process.env.PORT||8080),'::',()=>console.log('Bisqwitt Storage ready'));
 }

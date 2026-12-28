@@ -34,3 +34,10 @@ Keine Secrets im Git ablegen, Bucket nicht öffentlich machen. Bei Path-Style-Bu
 ## Grenzen
 
 Ordner müssen vor Löschung leer sein; Dateien werden endgültig gelöscht. Keine integrierte Wiederherstellung/Versionierung, Backup-Synchronisierung, Malwareprüfung oder Ende-zu-Ende-Verschlüsselung. Nur Rasterbilder erhalten eine Inline-Vorschau. Für sehr sensible Dateien empfiehlt sich lokale Verschlüsselung vor Upload; wichtige Dateien separat sichern. Gleichnamige Uploads werden nicht überschrieben. Die Liste pro Ordner ist auf maximal zwölf S3-Listenseiten begrenzt.
+
+## Mise recipe sync
+
+Optional native API at `https://storage.bisqwitt.dev/api/mise/sync`. No new service or bucket needed.
+Set `MISE_SYNC_TOKEN` to a private randomly generated 64-character lowercase hex string (e.g. `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) in the existing Storage service. Enter the same key in Mise on each device. Never commit the token.
+
+The API is disabled without the variable and requires its own Bearer token, not the storage SSO secret. It stores one private cookbook JSON snapshot (up to 32 MiB including photos) under `mise-sync/v1/`, outside the ordinary Drive namespace. GET supports If-None-Match; POST requires an explicit revision (null for first creation). S3 conditional writes reject stale revisions with HTTP 409. The app merges changes by recipe ID; on simultaneous edits it preserves a second copy. This is synchronization, not a historical backup.
