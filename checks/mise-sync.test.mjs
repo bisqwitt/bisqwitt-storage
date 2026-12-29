@@ -11,12 +11,23 @@ const library={recipes:[{id:'00000000-0000-4000-8000-000000000001',title:'Pasta'
   minutes:20,servings:2,ingredients:['Pasta'],steps:['Cook'],isFavorite:false,photoData:'YWJj'}],customCategories:[]};
 const statusError=status=>Object.assign(Error('S3'),{$metadata:{httpStatusCode:status}});
 function setup(){
-  let object;let counter=0;
+  let object,journal;let counter=0;
   const calls=[];
   const storage=createStorage({settings:{bucket:'private',bucketOrigin:'https://bucket.example',maxFileBytes:1024},
     client:{async send(command){
       const o=command.input;calls.push(o);
+      if(o.Key==='mise-sync/v1/activity.json'){
+        if(command.constructor.name==='GetObjectCommand'){
+          if(!journal)throw statusError(404);
+          return {Body:(async function*(){yield journal})()};
+        }
+        if(command.constructor.name==='PutObjectCommand'){journal=o.Body;return {}}
+      }
       assert.equal(o.Key,'mise-sync/v1/library.json');
+      if(command.constructor.name==='HeadObjectCommand'){
+        if(!object)throw statusError(404);
+        return {ContentLength:object.Body.length,LastModified:new Date('2026-12-29T00:00:00Z')};
+      }
       if(command.constructor.name==='GetObjectCommand'){
         if(!object)throw statusError(404);
         if(o.IfNoneMatch===object.ETag)throw statusError(304);
@@ -52,7 +63,7 @@ test('native API authentication, TLS host, validation and optimistic revision',a
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(()=>new Promise(resolve=>server.close(resolve)));
   const call=(method,body,headers={})=>new Promise((resolve,reject)=>{
-    const req=request({hostname:'127.0.0.1',port:server.address().port,path:'/api/mise/sync',method,headers:{
+    const req=request({hostname:'127.0.0.1',port:server.address().port,path:headers.path||'/api/mise/sync',method,headers:{
       host:storageHost,'x-forwarded-proto':'https','content-type':'application/json',authorization:'Bearer '+token,...headers}},res=>{
       const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,body:chunks.length?JSON.parse(Buffer.concat(chunks).toString()):null}));
     });req.on('error',reject);req.end(body?JSON.stringify(body):undefined);
@@ -63,10 +74,17 @@ test('native API authentication, TLS host, validation and optimistic revision',a
   assert.equal(calls.length,0);
   assert.equal((await call('POST',{revision:null,library:{recipes:[{}],customCategories:[]}})).status,400);
   assert.equal((await call('POST',{revision:null,library:{...library,recipes:[...library.recipes,...library.recipes]}})).status,400);
-  const initial=await call('GET');assert.equal(initial.status,200);assert.equal(initial.body.revision,null);
+  const device='aaaaaaaa-1111-4222-8333-444444444444';
+  const initial=await call('GET',null,{'x-mise-device-id':device,'x-mise-platform':'iOS'});assert.equal(initial.status,200);assert.equal(initial.body.revision,null);
   const saved=await call('POST',{revision:null,library});assert.equal(saved.status,200);
   assert.equal((await call('GET',null,{'if-none-match':saved.body.revision})).status,304);
   assert.deepEqual((await call('GET')).body,{...saved.body,library});
   assert.equal((await call('POST',{revision:null,library})).status,409);
   assert.equal((await call('POST',{revision:saved.body.revision,library})).status,200);
+  const overviewHeaders={path:'/internal/mise/overview',authorization:'Bearer '+'b'.repeat(64)};
+  assert.equal((await call('GET',null,{...overviewHeaders,authorization:'Bearer '+token})).status,401);
+  const overview=(await call('GET',null,overviewHeaders)).body;
+  assert.equal(overview.enabled,true);assert.equal(overview.devices[0].id,device);assert.equal(overview.devices[0].platform,'iOS');
+  assert.ok(overview.events.some(e=>e.status===304));assert.ok(overview.events.some(e=>e.status===409));
+  assert.ok(overview.snapshot.bytes>0);assert.equal(Object.hasOwn(overview,'library'),false);
 });

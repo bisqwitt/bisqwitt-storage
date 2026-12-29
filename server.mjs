@@ -42,6 +42,9 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' "+storage.bucketOrigin+"; img-src 'self' "+storage.bucketOrigin+"; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'");
     const reply=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(body))};
+    let syncEvent=null;
+    const finishSync=status=>{if(syncEvent){storage.recordRecipeActivity?.({...syncEvent,status});syncEvent=null}};
+    res.once('finish',()=>finishSync(res.statusCode));
     try{
       if(req.method==='GET'&&req.url==='/healthz')return reply({ok:true});
       check(req.headers.host===storageHost&&req.headers['x-forwarded-proto']==='https','Ungültiger Host.',403);
@@ -50,12 +53,21 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
       check(post||req.method==='GET','Methode nicht erlaubt.',405);
       const url=new URL(req.url,storageOrigin);
       check(url.origin===storageOrigin,'Ungültiger Pfad.',400);
+      if(url.pathname==='/internal/mise/overview'&&!post){
+        const supplied=req.headers.authorization?.slice(7);
+        check(req.headers.authorization?.startsWith('Bearer ')&&tokenPattern.test(supplied||'')&&timingSafeEqual(Buffer.from(supplied),Buffer.from(secret)),'Unauthorized.',401);
+        check(!req.headers.origin,'Browser requests are not allowed.',403);
+        return reply({enabled:!!recipeSyncToken,...await storage.recipeOverview()});
+      }
       if(url.pathname==='/api/mise/sync'){
         check(recipeSyncToken,'Recipe sync disabled.',404);
         const supplied=req.headers.authorization?.slice(7);
         check(req.headers.authorization?.startsWith('Bearer ')&&tokenPattern.test(supplied||'')&&
           timingSafeEqual(Buffer.from(supplied),Buffer.from(recipeSyncToken)),'Unauthorized.',401);
         check(!req.headers.origin,'Browser requests are not allowed.',403);
+        const id=req.headers['x-mise-device-id'];
+        const platform=req.headers['x-mise-platform'];
+        syncEvent={at:new Date(clock()).toISOString(),method:post?'upload':'download',deviceId:typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)?id.toLowerCase():null,platform:['iOS','macOS'].includes(platform)?platform:'Unbekannt'};
         if(syncLimit.until<=clock())syncLimit={count:0,until:clock()+60000};
         check(++syncLimit.count<=60,'Too many sync requests.',429);
         if(!post){

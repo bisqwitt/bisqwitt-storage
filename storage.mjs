@@ -216,6 +216,39 @@ export function createStorage({settings,client=null,signUpload=createPresignedPo
       throw error;
     }
   }
+  // Small private activity journal, separate from recipe contents and Drive.
+  const journalKey='mise-sync/v1/activity.json';
+  let journalQueue=Promise.resolve(),queued=0;
+  const emptyJournal=()=>({events:[],devices:[]});
+  async function readJournal(){
+    try{
+      const object=await request(new GetObjectCommand({...base,Key:journalKey}));
+      const chunks=[];let size=0;
+      for await(const chunk of object.Body){size+=chunk.length;if(size>512*1024)throw Error('Invalid sync journal');chunks.push(chunk)}
+      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    }catch(error){if(missing(error))return emptyJournal();throw error}
+  }
+  function recordRecipeActivity(event){
+    if(queued>=100)return;
+    queued++;
+    journalQueue=journalQueue.then(async()=>{
+      const journal=await readJournal();
+      journal.events.unshift(event);journal.events=journal.events.slice(0,200);
+      if(event.deviceId){
+        const previous=journal.devices.find(d=>d.id===event.deviceId);
+        journal.devices=journal.devices.filter(d=>d.id!==event.deviceId);
+        journal.devices.unshift({id:event.deviceId,platform:event.platform,firstSeen:previous?.firstSeen||event.at,lastSeen:event.at,lastStatus:event.status,requests:(previous?.requests||0)+1});
+        journal.devices=journal.devices.slice(0,100);
+      }
+      const Body=Buffer.from(JSON.stringify(journal));
+      await request(new PutObjectCommand({...base,Key:journalKey,Body,ContentLength:Body.length,ContentType:'application/json',CacheControl:'private, no-store'}));
+    }).catch(()=>console.error('Sync activity could not be stored.')).finally(()=>queued--);
+  }
+  async function recipeOverview(){
+    await journalQueue;
+    const [journal,snapshot]=await Promise.all([readJournal(),request(new HeadObjectCommand({...base,Key:syncKey})).catch(error=>{if(missing(error))return null;throw error})]);
+    return {...journal,snapshot:snapshot?{bytes:snapshot.ContentLength??null,modified:date(snapshot.LastModified)}:null};
+  }
   return {bucketOrigin,maxFileBytes,list,usage,createFolder,prepareUpload,signedDownload,deleteFile,deleteFolder,
-    readRecipeLibrary,writeRecipeLibrary,close:()=>s3.destroy?.()};
+    readRecipeLibrary,writeRecipeLibrary,recordRecipeActivity,recipeOverview,close:()=>s3.destroy?.()};
 }
