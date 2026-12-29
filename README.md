@@ -43,3 +43,13 @@ Set `MISE_SYNC_TOKEN` to a private randomly generated 64-character lowercase hex
 The API is disabled without the variable and requires its own Bearer token, not the storage SSO secret. It stores one private cookbook JSON snapshot (up to 32 MiB including photos) under `mise-sync/v1/`, outside the ordinary Drive namespace. GET supports If-None-Match; POST requires an explicit revision (null for first creation). S3 conditional writes reject stale revisions with HTTP 409. The app merges changes by recipe ID; on simultaneous edits it preserves a second copy. This is synchronization, not a historical backup.
 
 Activity reporting: the internal read-only endpoint `/internal/mise/overview` requires the Storage SSO secret (not the native sync token). An independent private S3 journal keeps up to 200 authenticated requests and 100 identified installations; no recipe contents, IPs or credential values are logged. The journal assumes a single Storage replica and is best-effort; logging failures do not block sync. Old app versions are shown as unidentified. The Hub reads journal and snapshot metadata only.
+
+## Private iOS build distribution
+
+The optional server-only API at /internal/mac-build/ uses a dedicated
+MAC_DEPLOY_STORAGE_TOKEN (64 lowercase hex characters, identical on Codex Hub
+and Storage). It signs an exact-object, exact-size upload for the existing
+private bucket, verifies the uploaded byte count, and signs a 15-minute GET.
+Artifacts are isolated under mac-builds/v1/ and do not appear in Drive.
+The bucket must not be made public. Builds consume bucket storage; there is
+no automatic retention or cleanup in this version.

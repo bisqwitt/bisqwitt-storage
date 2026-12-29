@@ -183,6 +183,39 @@ export function createStorage({settings,client=null,signUpload=createPresignedPo
     await request(new DeleteObjectCommand({...base,Key:prefix}));
     return {ok:true};
   }
+  // Private, isolated namespace for iOS build artifacts.
+  function macKey(id){
+    if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))fail('Invalid build ID.');
+    return 'mac-builds/v1/'+id+'.ipa';
+  }
+  function macSize(size){
+    if(!Number.isSafeInteger(size)||size<1||size>maxFileBytes)fail('Invalid IPA size.',413);
+  }
+  async function prepareMacBuild(id,size){
+    macSize(size);
+    const Key=macKey(id),type='application/octet-stream';
+    const post=await signUpload(s3,{...base,Key,Expires:300,
+      Fields:{'Content-Type':type,'Cache-Control':'private, no-store'},
+      Conditions:[['eq','$key',Key],['eq','$Content-Type',type],['eq','$Cache-Control','private, no-store'],['content-length-range',size,size]]});
+    if(new URL(post.url).origin!==bucketOrigin)throw Error('Unexpected storage URL');
+    return {url:post.url,fields:post.fields};
+  }
+  async function verifyMacBuild(id,size){
+    macSize(size);
+    const Key=macKey(id);
+    let file;
+    try{file=await request(new HeadObjectCommand({...base,Key}))}
+    catch(error){if(missing(error))fail('IPA not uploaded.',404);throw error}
+    if(file.ContentLength!==size)fail('IPA size mismatch.',409);
+    return {ok:true};
+  }
+  async function signedMacBuild(id,size){
+    await verifyMacBuild(id,size);
+    const url=await signGet(s3,new GetObjectCommand({...base,Key:macKey(id),
+      ResponseContentType:'application/octet-stream',ResponseCacheControl:'private, no-store'}),{expiresIn:900});
+    if(new URL(url).origin!==bucketOrigin)throw Error('Unexpected storage URL');
+    return {url};
+  }
   // Separate from the file manager namespace; never expose this key via Drive.
   const syncKey='mise-sync/v1/library.json';
   async function readRecipeLibrary(revision){
@@ -250,5 +283,5 @@ export function createStorage({settings,client=null,signUpload=createPresignedPo
     return {...journal,snapshot:snapshot?{bytes:snapshot.ContentLength??null,modified:date(snapshot.LastModified)}:null};
   }
   return {bucketOrigin,maxFileBytes,list,usage,createFolder,prepareUpload,signedDownload,deleteFile,deleteFolder,
-    readRecipeLibrary,writeRecipeLibrary,recordRecipeActivity,recipeOverview,close:()=>s3.destroy?.()};
+    prepareMacBuild,verifyMacBuild,signedMacBuild,readRecipeLibrary,writeRecipeLibrary,recordRecipeActivity,recipeOverview,close:()=>s3.destroy?.()};
 }

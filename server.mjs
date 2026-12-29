@@ -16,7 +16,7 @@ async function read(req,maxBytes=4096){
   try{const body=JSON.parse(Buffer.concat(chunks));if(body&&typeof body==='object'&&!Array.isArray(body))return body}catch{}
   fail('Ungültige Anfrage.');
 }
-export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.now,recipeSyncToken}){
+export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.now,recipeSyncToken,macDeployToken}){
   check(storage,'Storage not configured',503);
   const auth=createStorageAuth({secret,fetchAuth,clock});
   let limit={count:0,until:0},syncLimit={count:0,until:0};
@@ -36,6 +36,7 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
     return value.customCategories.every(x=>typeof x==='string');
   };
   if(recipeSyncToken&&!tokenPattern.test(recipeSyncToken))throw Error('MISE_SYNC_TOKEN must be 64 hex characters');
+  if(macDeployToken&&!tokenPattern.test(macDeployToken))throw Error('MAC_DEPLOY_STORAGE_TOKEN must be 64 hex characters');
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -53,6 +54,17 @@ export function createStorageServer({secret,storage,fetchAuth=fetch,clock=Date.n
       check(post||req.method==='GET','Methode nicht erlaubt.',405);
       const url=new URL(req.url,storageOrigin);
       check(url.origin===storageOrigin,'Ungültiger Pfad.',400);
+      if(url.pathname.startsWith('/internal/mac-build/')){
+        check(macDeployToken,'Mac deployment disabled.',404);
+        const supplied=req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+        check(supplied&&timingSafeEqual(Buffer.from(supplied),Buffer.from(macDeployToken)),'Unauthorized.',401);
+        check(!req.headers.origin&&post,'Server requests only.',403);
+        const body=await read(req);
+        if(url.pathname==='/internal/mac-build/prepare')return reply(await storage.prepareMacBuild(body.id,body.size));
+        if(url.pathname==='/internal/mac-build/verify')return reply(await storage.verifyMacBuild(body.id,body.size));
+        if(url.pathname==='/internal/mac-build/download')return reply(await storage.signedMacBuild(body.id,body.size));
+        return reply({error:'Unknown path.'},404);
+      }
       if(url.pathname==='/internal/mise/overview'&&!post){
         const supplied=req.headers.authorization?.slice(7);
         check(req.headers.authorization?.startsWith('Bearer ')&&tokenPattern.test(supplied||'')&&timingSafeEqual(Buffer.from(supplied),Buffer.from(secret)),'Unauthorized.',401);
@@ -123,6 +135,6 @@ if(process.argv[1]&&path.resolve(process.argv[1])===import.meta.filename){
   const settings=storageSettings(process.env);
   if(!settings)throw Error('Storage must be enabled and configured.');
   const storage=createStorage({settings});
-  const server=createStorageServer({secret:process.env.BISQWITT_STORAGE_SSO_SECRET,storage,recipeSyncToken:process.env.MISE_SYNC_TOKEN});
+  const server=createStorageServer({secret:process.env.BISQWITT_STORAGE_SSO_SECRET,storage,recipeSyncToken:process.env.MISE_SYNC_TOKEN,macDeployToken:process.env.MAC_DEPLOY_STORAGE_TOKEN});
   server.listen(Number(process.env.PORT||8080),'::',()=>console.log('Bisqwitt Storage ready'));
 }

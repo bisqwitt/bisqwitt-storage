@@ -178,3 +178,43 @@ test('storage service requires an SSO grant, validates origin and revokes the ce
   assert.equal((await call('/logout',{})).status,200);assert.equal(active,false);
   assert.equal((await call('/storage/api/list')).status,401);
 });
+
+test('Mac IPA uploads use a separate private namespace and verify exact object size before signing downloads',async()=>{
+  const {storage,objects,uploads,downloads}=fakeStorage();
+  const id='a'.repeat(64),key='mac-builds/v1/'+id+'.ipa';
+  await assert.rejects(storage.prepareMacBuild('../unsafe',100),{status:400});
+  await assert.rejects(storage.prepareMacBuild(id,0),{status:413});
+  const ticket=await storage.prepareMacBuild(id,100);
+  assert.equal(ticket.fields.key,key);
+  assert.deepEqual(uploads[0].Conditions.find(c=>c[0]==='content-length-range'),['content-length-range',100,100]);
+  await assert.rejects(storage.signedMacBuild(id,100),{status:404});
+  objects.set(key,99);
+  await assert.rejects(storage.verifyMacBuild(id,100),{status:409});
+  objects.set(key,100);
+  assert.deepEqual(await storage.verifyMacBuild(id,100),{ok:true});
+  assert.equal((await storage.signedMacBuild(id,100)).url,origin+'/signed-download?token=test');
+  assert.equal(downloads[0].input.Key,key);
+  assert.equal(downloads[0].options.expiresIn,900);
+  assert.deepEqual((await storage.list('')).entries,[]);
+});
+
+test('Mac artifact server API rejects browser calls and other credentials',async t=>{
+  const {storage,objects}=fakeStorage();
+  const key='b'.repeat(64),secret='c'.repeat(64),id='d'.repeat(64);
+  const server=createStorageServer({secret,storage,macDeployToken:key});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  function call(route,token,extra={}){return new Promise((resolve,reject)=>{
+    const req=request({hostname:'127.0.0.1',port:server.address().port,path:'/internal/mac-build/'+route,method:'POST',
+      headers:{host:storageHost,'x-forwarded-proto':'https','content-type':'application/json',authorization:'Bearer '+token,...extra}},
+      async res=>{let text='';for await(const chunk of res)text+=chunk;resolve({status:res.statusCode,data:JSON.parse(text)})});
+    req.on('error',reject);req.end(JSON.stringify({id,size:100}));
+  })}
+  assert.equal((await call('prepare',secret)).status,401);
+  assert.equal((await call('prepare',key,{origin:storageOrigin})).status,403);
+  assert.equal((await call('prepare',key)).status,200);
+  assert.equal((await call('download',key)).status,404);
+  objects.set('mac-builds/v1/'+id+'.ipa',100);
+  assert.equal((await call('verify',key)).status,200);
+  assert.equal((await call('download',key)).status,200);
+});
